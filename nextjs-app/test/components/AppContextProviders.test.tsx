@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { useEffect, type ReactNode } from 'react';
-import { addDaysToDateKey, stockholmDateKey } from '@/lib/utils/time-planner';
 
 /**
  * Story 9.0 regression guard: `?_time=`/`?_date=` planner-forcing must be
@@ -43,16 +42,12 @@ vi.mock('@/components/custom/settings/SettingsModalRoot', () => ({
   SettingsModalRoot: () => null,
 }));
 
-// Story 11.2 (AC3): a forced/URL date outside the today->today+3 window now
-// CLAMPS to today, so a far-future literal (previously 2999-12-31) would no
-// longer round-trip in the dev/preview cases. Anchor the forced date to today+2
-// (in-window) computed from the live clock, so:
-//   - dev/preview: the in-window forced date IS applied and renders verbatim;
-//   - production: the un-forced tree renders live *today* (today+0), which is
-//     never today+2, so `not.toHaveTextContent(FORCED_DATE)` still holds.
-// The load-bearing, time-independent proof remains
-// `expect(useSearchParams).not.toHaveBeenCalled()`.
-const FORCED_DATE = addDaysToDateKey(stockholmDateKey(new Date()), 2);
+// The planner requires both its today..today+3 window and the Stockholm sun
+// season. Use a fixed summer clock, with a forced date exactly two days later.
+// Production must still ignore the URL, and the URL-read assertion remains
+// the independent proof that the production branch is never entered.
+const FIXED_NOW = '2027-06-15T10:00:00.000Z';
+const FORCED_DATE = '2027-06-17';
 const FORCED_TIME = '13:00';
 
 async function renderUnderEnv(
@@ -87,10 +82,13 @@ async function renderUnderEnv(
 
 describe('AppContextProviders — `?_time=`/`?_date=` production gate', () => {
   beforeEach(() => {
+    // Mock only Date; real timers keep waitFor and the provider effects live.
+    vi.setSystemTime(new Date(FIXED_NOW));
     vi.resetModules();
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.clearAllMocks();
   });
@@ -158,7 +156,7 @@ describe('AppContextProviders — `?_time=`/`?_date=` production gate', () => {
 
     const probe = await screen.findByTestId('probe');
     // Production path renders the un-forced provider tree: the forced
-    // 2026-07-01 date is never applied (the live/seed date is used instead).
+    // 2027-06-17 date is never applied (the live/seed date is used instead).
     expect(probe).not.toHaveTextContent(FORCED_DATE);
     // `useSearchParams` is not called at all — the dev branch is unreachable
     // in production and DCE-eligible (zero-bundle-footprint contract).
@@ -186,7 +184,7 @@ describe('AppContextProviders — `?_time=`/`?_date=` production gate', () => {
   it('honours `?_time=` alone in development (forces time, date falls back to today)', async () => {
     const { useSearchParams } = await renderUnderEnv('development', `_time=${FORCED_TIME}`);
 
-    // Time IS forced; the forced 2026-07-01 date is NOT applied (no `_date`),
+    // Time IS forced; the forced 2027-06-17 date is NOT applied (no `_date`),
     // so the date resolves to today rather than the forced date.
     await waitFor(() =>
       expect(screen.getByTestId('probe')).toHaveTextContent(FORCED_TIME),
@@ -198,7 +196,7 @@ describe('AppContextProviders — `?_time=`/`?_date=` production gate', () => {
 
   // `?_date=` without `?_time=`: stateFromForcedPlanner returns null when
   // forcedTime is absent, so a date-only URL is a no-op even in development —
-  // the forced 2026-07-01 date must NOT be applied. Guards against a regression
+  // the forced 2027-06-17 date must NOT be applied. Guards against a regression
   // that would honour `_date` independently of `_time`.
   it('ignores `?_date=` alone in development (no `_time` ⇒ no forcing)', async () => {
     const { useSearchParams } = await renderUnderEnv('development', `_date=${FORCED_DATE}`);
@@ -209,13 +207,24 @@ describe('AppContextProviders — `?_time=`/`?_date=` production gate', () => {
     expect(useSearchParams).toHaveBeenCalled();
   });
 
+  it('clamps a forced date inside the three-day window but outside the sun season', async () => {
+    vi.setSystemTime(new Date('2027-12-15T10:00:00.000Z'));
+    const { useSearchParams } = await renderUnderEnv('development', '_time=13:00&_date=2027-12-17');
+
+    await waitFor(() =>
+      expect(screen.getByTestId('probe')).toHaveTextContent('2027-12-15 13:00'),
+    );
+    expect(screen.getByTestId('probe')).not.toHaveTextContent('2027-12-17');
+    expect(useSearchParams).toHaveBeenCalled();
+  });
+
   // Production gate fires regardless of which params are present: a `?_time=`
   // alone URL must still be ignored and never read in production.
   it('ignores `?_time=` alone in production and never reads the URL', async () => {
     const { useSearchParams } = await renderUnderEnv('production', `_time=${FORCED_TIME}`);
 
     const probe = await screen.findByTestId('probe');
-    // Un-forced tree: the forced 2026-07-01 date is never pinned. (The forced
+    // Un-forced tree: the forced 2027-06-17 date is never pinned. (The forced
     // time is not asserted-absent here because the live clock could legitimately
     // read 13:00 — the load-bearing proof is that the URL is never read at all.)
     expect(probe).not.toHaveTextContent(FORCED_DATE);

@@ -5,13 +5,12 @@ import { renderWithProviders } from '@/test/setup/test-utils';
 import { DesktopNavBar } from '@/components/custom/layout/DesktopNavBar';
 import { TimeProvider } from '@/lib/contexts/TimeContext';
 import { TagFilterProvider } from '@/lib/contexts/TagFilterContext';
-import { addDaysToDateKey, stockholmDateKey } from '@/lib/utils/time-planner';
 import type { GetVenuesResponse } from '@/lib/types/api';
 
-// Story 11.2 (AC3): a forced planner date must be inside the today->today+3
-// window or `stateFromForcedPlanner` clamps it to today. Compute an in-window
-// date (today+2) from the live clock so these forcing cases round-trip.
-const IN_WINDOW_DATE = addDaysToDateKey(stockholmDateKey(new Date()), 2);
+// The planner requires both its today..today+3 window and the Stockholm sun
+// season. Use a fixed in-season clock and a date exactly two days later.
+const FIXED_NOW = '2027-06-15T10:00:00.000Z';
+const IN_WINDOW_DATE = '2027-06-17';
 
 const SEARCH_DEBOUNCE_MS = 200;
 
@@ -152,6 +151,8 @@ const NAV_MESSAGES = {
 
 describe('DesktopNavBar', () => {
   beforeEach(() => {
+    // Mock only Date, so the real debounce and waitFor timers still run.
+    vi.setSystemTime(new Date(FIXED_NOW));
     mockState.selectVenue.mockClear();
     mockState.easeTo.mockClear();
     mockState.pathname = '/';
