@@ -428,6 +428,7 @@ export function MapView() {
   //      `isSourceLoaded: true`. Bind `error` so the cover releases and
   //      the venue-error overlay below can take the screen.
   const [tilesPainted, setTilesPainted] = useState(false);
+  const handleRendererUnavailable = useCallback(() => setTilesPainted(true), []);
   useEffect(() => {
     if (!mapInstance) return;
     const handler = (e: { isSourceLoaded: boolean; sourceDataType?: string }) => {
@@ -1387,7 +1388,7 @@ export function MapView() {
       tabIndex={-1}
       className="relative h-dvh lg:h-[calc(100dvh-var(--size-desktop-nav-h))] w-full outline-none"
     >
-      <MapContainer />
+      <MapContainer onRendererUnavailable={handleRendererUnavailable} />
       {availabilityAnnouncement && (
         <div
           aria-atomic="true"

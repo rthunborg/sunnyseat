@@ -32,10 +32,11 @@ const STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
  * If OpenFreeMap proves insufficient, see deferred-work.md for the
  * tile-proxy alternative.
  */
-export function MapContainer() {
+export function MapContainer({ onRendererUnavailable }: { onRendererUnavailable?: () => void } = {}) {
   const t = useTranslations('map');
   const { mapRef, setMapInstance } = useMapInstance();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const rendererFailedRef = useRef(false);
   const [tilesFailed, setTilesFailed] = useState(false);
   // Bump on every false→true transition so the live region remounts and
   // screen readers re-announce on a *second* failure (Story 1.4 R1
@@ -43,7 +44,7 @@ export function MapContainer() {
   const [failureKey, setFailureKey] = useState(0);
 
   useEffect(() => {
-    if (mapRef.current || !containerRef.current) return;
+    if (mapRef.current || !containerRef.current || rendererFailedRef.current) return;
 
     let tileFailureCount = 0;
     let isMounted = true;
@@ -55,15 +56,64 @@ export function MapContainer() {
       });
     };
 
-    const map = new (getMapLibre().Map)({
-      container: containerRef.current,
-      style: STYLE_URL,
-      center: [GOTHENBURG_CENTRE.lng, GOTHENBURG_CENTRE.lat],
-      zoom: GOTHENBURG_CENTRE.zoom,
-      attributionControl: { compact: true },
-      dragRotate: false,
-      pitchWithRotate: false,
-    });
+    const rendererUnavailable = () => {
+      rendererFailedRef.current = true;
+      // Only this component owns the MapLibre host; discard abandoned DOM.
+      // A partial MapLibre 6 map cannot safely use its public remove().
+      containerRef.current?.replaceChildren();
+      safeSetTilesFailed(true);
+      onRendererUnavailable?.();
+    };
+
+    // MapLibre 6 requires WebGL2. Probe before creating a map: its constructor
+    // otherwise returns a partial instance and even remove() uses its painter.
+    let probe: WebGL2RenderingContext | null = null;
+    try {
+      probe = document.createElement('canvas').getContext('webgl2', {
+        alpha: true, depth: true, stencil: true, premultipliedAlpha: true,
+        powerPreference: 'high-performance',
+        antialias: false, preserveDrawingBuffer: false,
+        failIfMajorPerformanceCaveat: false, desynchronized: false,
+      });
+    } catch {
+      rendererUnavailable();
+      return;
+    }
+    if (!probe) {
+      rendererUnavailable();
+      return;
+    }
+    // Release the temporary context before MapLibre requests its own.
+    try {
+      probe.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {
+      // A context can disappear during the probe; the real constructor is
+      // still checked independently below.
+    }
+
+    let map: maplibregl.Map;
+    try {
+      map = new (getMapLibre().Map)({
+        container: containerRef.current,
+        style: STYLE_URL,
+        center: [GOTHENBURG_CENTRE.lng, GOTHENBURG_CENTRE.lat],
+        zoom: GOTHENBURG_CENTRE.zoom,
+        attributionControl: { compact: true },
+        dragRotate: false,
+        pitchWithRotate: false,
+      });
+    } catch (error) {
+      console.error('Map initialization failed', error);
+      rendererUnavailable();
+      return;
+    }
+
+    // Context availability can change between the probe and construction.
+    // A renderer-less MapLibre instance is unsafe for markers and remove().
+    if (!map.painter) {
+      rendererUnavailable();
+      return;
+    }
 
     setMapInstance(map);
 
@@ -173,7 +223,7 @@ export function MapContainer() {
       map.remove();
       setMapInstance(null);
     };
-  }, [mapRef, setMapInstance]);
+  }, [mapRef, setMapInstance, onRendererUnavailable]);
 
   return (
     <>
