@@ -24,6 +24,7 @@ import {
   PLANNER_STEP_MINUTES,
 } from '@/lib/utils/time-planner';
 
+const PLANNER_TEST_NOW = '2027-06-15T10:00:00.000Z';
 const APP_SETTLE_TIMEOUT_MS = 15_000;
 const VENUES_MATCHER = '**/api/venues?**';
 const CLOSED_NAME = 'Kvällskafeet';
@@ -203,6 +204,12 @@ function visibleDetailPanel(page: Page) {
 }
 
 test.describe('Story 12.14 selected-time availability', () => {
+  test.beforeEach(async ({ page }) => {
+    // Keep forced selected times inside the Stockholm sun season, without
+    // faking real network, debounce or wait timers.
+    await page.clock.setFixedTime(new Date(PLANNER_TEST_NOW));
+  });
+
   test('discovery hides closed venues but exact closed search opens labelled detail', async ({ page }) => {
     const providerHits = await forbidProviderFanout(page);
     await seedShell(page);

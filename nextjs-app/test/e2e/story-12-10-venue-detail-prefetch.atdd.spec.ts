@@ -7,6 +7,7 @@ import {
   PLANNER_STEP_MINUTES,
 } from '@/lib/utils/time-planner';
 
+const PLANNER_TEST_NOW = '2027-06-15T10:00:00.000Z';
 const APP_SETTLE_TIMEOUT_MS = 15_000;
 const LIST_MATCHER = '**/api/venues?**';
 const DETAIL_MATCHER = /\/api\/venues\/(?!.*\/feedback)([^/?#]+)(?:\?.*)?$/;
@@ -266,6 +267,12 @@ async function detailShellState(
 }
 
 test.describe('Story 12.10 ATDD - detail prefetch request-count behavior', () => {
+  test.beforeEach(async ({ page }) => {
+    // The forced time needs a selectable in-season date before detail queries
+    // can start. Date is fixed; request delays and performance timing stay real.
+    await page.clock.setFixedTime(new Date(PLANNER_TEST_NOW));
+  });
+
   test('[P0] initial settled surface prefetches at most six detail keys with concurrency two and exact planner params', async ({ page }) => {
     const metnoHits = await forbidLiveMetno(page);
     await bypassOnboarding(page);

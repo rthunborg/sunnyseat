@@ -160,7 +160,9 @@ async function mockVenuesWithCounter(page: Page): Promise<{ count: () => number 
   return { count: () => count };
 }
 
-function stockholmDateKey(date = new Date()): string {
+const PLANNER_TEST_NOW = '2027-06-15T10:00:00.000Z';
+
+function stockholmDateKey(date = new Date(PLANNER_TEST_NOW)): string {
   const parts = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Europe/Stockholm',
     year: 'numeric',
@@ -204,6 +206,11 @@ async function selectDifferentDateFromCalendar(page: Page): Promise<string> {
 }
 
 test.describe('[11.1 AC1/AC3] day-series scrub = 0 requests, date change = 1 + markers persist', () => {
+  test.beforeEach(async ({ page }) => {
+    // Freeze Date inside the sun season before navigation; keep real timers.
+    await page.clock.setFixedTime(new Date(PLANNER_TEST_NOW));
+  });
+
   test('a settled same-date time scrub issues ZERO /api/venues requests', async ({ page }) => {
     const metnoHits = await forbidLiveMetno(page);
     await bypassOnboarding(page);
