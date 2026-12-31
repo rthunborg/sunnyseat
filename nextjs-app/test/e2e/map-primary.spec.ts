@@ -622,7 +622,7 @@ test.describe('map-primary', () => {
     await expect(planner.getByTestId('planner-date-next')).toHaveCount(0);
   });
 
-  test('mobile: selecting a future date sends planner params to the venues API', async ({
+  test('mobile: selecting a future date sends planner params to the venues API', { tag: '@planner-clock' }, async ({
     page,
   }, testInfo) => {
     test.skip(

@@ -1,5 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// The real planner-date API case has a dedicated owned server with a fixed
+// seasonal clock. Exclude only its explicit tag from the ordinary projects.
+export const PLANNER_CLOCK_TEST_TAG = /@planner-clock/;
+
 const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000';
 const webServerPort = Number(process.env.PLAYWRIGHT_PORT ?? (new URL(baseURL).port || 3000));
 const webServerCommand =
@@ -49,6 +53,7 @@ export default defineConfig({
   projects: [
     {
       name: 'mobile',
+      grepInvert: PLANNER_CLOCK_TEST_TAG,
       testIgnore: [
         '**/axe.spec.ts',
         '**/axe-mobile.spec.ts',
@@ -62,6 +67,7 @@ export default defineConfig({
     },
     {
       name: 'desktop',
+      grepInvert: PLANNER_CLOCK_TEST_TAG,
       testIgnore: [
         '**/axe.spec.ts',
         '**/axe-mobile.spec.ts',
