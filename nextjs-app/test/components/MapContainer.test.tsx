@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
-import { useRef, useState, type ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { NextIntlClientProvider } from 'next-intl';
 import type * as maplibregl from 'maplibre-gl';
-import { MapInstanceContext } from '@/lib/contexts/MapInstanceContext';
+import { MapInstanceProvider, useMapInstance } from '@/lib/contexts/MapInstanceContext';
+import { MapSelectionProvider } from '@/lib/contexts/MapSelectionContext';
+import { VenuePinLayer } from '@/components/custom/map/VenuePinLayer';
+import { UserLocationLayer } from '@/components/custom/map/UserLocationLayer';
 
 const messages = {
   map: {
@@ -25,6 +28,11 @@ function makeListeners(): Listeners {
 }
 
 let activeListeners: Listeners = makeListeners();
+let rendererReady = true;
+const constructMap = vi.fn();
+const removeMap = vi.fn();
+const constructMarker = vi.fn();
+const releaseProbe = vi.fn();
 // Records every basemap-recolour call (layerId, paintProperty, value) so the
 // recolour test can assert the water/green layers were retinted on load.
 let paintPropertyCalls: Array<{ layerId: string; name: string; value: unknown }> = [];
@@ -34,7 +42,9 @@ const MOCK_STYLE_LAYER_IDS = new Set(['water', 'waterway', 'park', 'landcover_wo
 
 vi.mock('@/lib/maplibre', () => {
   class MockMap {
+    painter = rendererReady ? {} : undefined;
     constructor() {
+      constructMap();
       activeListeners = makeListeners();
       paintPropertyCalls = [];
     }
@@ -47,7 +57,7 @@ vi.mock('@/lib/maplibre', () => {
       activeListeners[event].push(handler as never);
     }
     off() {}
-    remove() {}
+    remove() { removeMap(); }
     getCanvas() {
       return document.createElement('canvas');
     }
@@ -70,7 +80,7 @@ vi.mock('@/lib/maplibre', () => {
     }
   }
   return {
-    getMapLibre: () => ({ Map: MockMap }),
+    getMapLibre: () => ({ Map: MockMap, Marker: class { constructor() { constructMarker(); } } }),
   };
 });
 
@@ -80,13 +90,11 @@ import { MapContainer } from '@/components/custom/map/MapContainer';
 
 function makeWrapper() {
   return function Wrapper({ children }: { children: ReactNode }) {
-    const mapRef = useRef<maplibregl.Map | null>(null);
-    const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null);
     return (
       <NextIntlClientProvider locale="sv" messages={messages}>
-        <MapInstanceContext.Provider value={{ mapRef, mapInstance, setMapInstance }}>
+        <MapInstanceProvider><MapSelectionProvider>
           {children}
-        </MapInstanceContext.Provider>
+        </MapSelectionProvider></MapInstanceProvider>
       </NextIntlClientProvider>
     );
   };
@@ -145,12 +153,74 @@ function fireStyleSourceLoaded(): void {
 describe('<MapContainer />', () => {
   beforeEach(() => {
     activeListeners = makeListeners();
+    rendererReady = true;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      getExtension: () => ({ loseContext: releaseProbe }),
+    } as unknown as WebGL2RenderingContext);
   });
 
   afterEach(() => {
     vi.clearAllMocks();
+    vi.restoreAllMocks();
   });
 
+  function ContextProbe() {
+    const { mapInstance, mapRef } = useMapInstance();
+    return <span data-testid="map-context">{mapInstance || mapRef.current ? 'ready' : 'unavailable'}</span>;
+  }
+
+  it.each(['missing', 'throwing', 'partial', 'constructor'] as const)('fails closed for %s WebGL2 without attaching either marker layer or calling remove', (failure) => {
+    const context = vi.mocked(HTMLCanvasElement.prototype.getContext);
+    if (failure === 'missing') context.mockReturnValue(null);
+    if (failure === 'throwing') context.mockImplementation(() => { throw new Error('WebGL unavailable'); });
+    if (failure === 'partial') rendererReady = false;
+    if (failure === 'constructor') {
+      constructMap.mockImplementationOnce(() => { throw new Error('Renderer startup failed'); });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    }
+    const unavailable = vi.fn();
+    const { getByTestId, getByRole, unmount } = render(<>
+      <MapContainer onRendererUnavailable={unavailable} />
+      <ContextProbe />
+      <VenuePinLayer venues={[{ id: 'seed', slug: 'seed', name: 'Seed venue', lat: 57.7, lng: 11.97, sunStatus: 'Sunny', sunExposurePercent: 95, weatherGateState: 'not_gated', isPartner: false }]} />
+      <UserLocationLayer status="success" coords={{ lat: 57.7, lng: 11.97 }} />
+    </>, { wrapper: makeWrapper() });
+    expect(getByRole('status')).toHaveTextContent('Kunde inte ladda kartan.');
+    expect(getByTestId('map-container')).toHaveAttribute('inert');
+    expect(getByTestId('map-context')).toHaveTextContent('unavailable');
+    expect(unavailable).toHaveBeenCalledOnce();
+    expect(constructMap).toHaveBeenCalledTimes(failure === 'partial' || failure === 'constructor' ? 1 : 0);
+    expect(constructMarker).not.toHaveBeenCalled();
+    expect(() => unmount()).not.toThrow();
+    expect(removeMap).not.toHaveBeenCalled();
+  });
+
+  it('publishes the healthy map after releasing the probe and removes it on unmount', () => {
+    const unavailable = vi.fn();
+    const { getByTestId, unmount } = render(<><MapContainer onRendererUnavailable={unavailable} /><ContextProbe /></>, { wrapper: makeWrapper() });
+    expect(releaseProbe).toHaveBeenCalledOnce();
+    expect(releaseProbe.mock.invocationCallOrder[0]).toBeLessThan(constructMap.mock.invocationCallOrder[0]);
+    expect(getByTestId('map-context')).toHaveTextContent('ready');
+    expect(unavailable).not.toHaveBeenCalled();
+    unmount();
+    expect(removeMap).toHaveBeenCalledOnce();
+  });
+  it('does not repeat partial construction during StrictMode effect replay', () => {
+    rendererReady = false;
+    const unavailable = vi.fn();
+    const { getByRole, unmount } = render(<StrictMode><MapContainer onRendererUnavailable={unavailable} /></StrictMode>, { wrapper: makeWrapper() });
+    expect(getByRole('status')).toHaveTextContent('Kunde inte ladda kartan.');
+    expect(constructMap).toHaveBeenCalledOnce();
+    expect(unavailable).toHaveBeenCalledOnce();
+    unmount();
+    expect(removeMap).not.toHaveBeenCalled();
+  });
+  it('still checks the actual renderer after the temporary context release throws', () => {
+    releaseProbe.mockImplementationOnce(() => { throw new Error('probe already lost'); });
+    const { getByTestId, queryByRole } = render(<><MapContainer /><ContextProbe /></>, { wrapper: makeWrapper() });
+    expect(getByTestId('map-context')).toHaveTextContent('ready');
+    expect(queryByRole('status')).toBeNull();
+  });
   it('does not render the live-region status fallback while tiles are loading', () => {
     const { queryByRole } = render(<MapContainer />, { wrapper: makeWrapper() });
     expect(queryByRole('status')).toBeNull();

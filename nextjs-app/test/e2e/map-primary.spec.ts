@@ -272,7 +272,9 @@ function isPointInsideBox(
     y <= box.y + box.height;
 }
 
-function stockholmDateKey(date = new Date()): string {
+const PLANNER_TEST_NOW = '2027-06-15T10:00:00.000Z';
+
+function stockholmDateKey(date = new Date(PLANNER_TEST_NOW)): string {
   const parts = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Europe/Stockholm',
     year: 'numeric',
@@ -620,7 +622,7 @@ test.describe('map-primary', () => {
     await expect(planner.getByTestId('planner-date-next')).toHaveCount(0);
   });
 
-  test('mobile: selecting a future date sends planner params to the venues API', async ({
+  test('mobile: selecting a future date sends planner params to the venues API', { tag: '@planner-clock' }, async ({
     page,
   }, testInfo) => {
     test.skip(
@@ -628,6 +630,9 @@ test.describe('map-primary', () => {
       'Future-date planner request runs only in the mobile Playwright project',
     );
 
+    // Keep the browser and expected-date fixture on the same in-season day.
+    // Real debounce, network and calendar timers remain active.
+    await page.clock.setFixedTime(new Date(PLANNER_TEST_NOW));
     await bypassOnboarding(page);
     await page.goto('/');
     await page.waitForSelector('[data-testid="venue-pin"]', { timeout: 15000 });

@@ -188,8 +188,8 @@ const selectVenueMock = vi.fn((id: string | null, venue?: GetVenuesResponse['ven
   selectedVenuePreviewMock = id ? (venue ?? null) : null;
 });
 const useMapInstanceMock = vi.fn(() => ({
-  mapRef: { current: stubMap as unknown as maplibregl.Map },
-  mapInstance: stubMap as unknown as maplibregl.Map,
+  mapRef: { current: stubMap as unknown as maplibregl.Map | null },
+  mapInstance: stubMap as unknown as maplibregl.Map | null,
   setMapInstance: () => {},
 }));
 
@@ -260,8 +260,12 @@ vi.mock('@/i18n/navigation', () => ({
 
 // Stub out heavyweight children so the orchestration logic can be
 // tested in isolation.
+let rendererUnavailable: (() => void) | undefined;
 vi.mock('@/components/custom/map/MapContainer', () => ({
-  MapContainer: () => <div data-testid="map-container-stub" />,
+  MapContainer: ({ onRendererUnavailable }: { onRendererUnavailable?: () => void }) => {
+    rendererUnavailable = onRendererUnavailable;
+    return <div data-testid="map-container-stub" />;
+  },
 }));
 vi.mock('@/components/custom/map/MapControls', () => ({
   MapControls: () => <div data-testid="map-controls-stub" />,
@@ -607,6 +611,21 @@ describe('<MapView />', () => {
   });
 
   describe('tile-paint cover (Task 8)', () => {
+    it('releases the cover on renderer failure while preserving a usable venue list without a map', () => {
+      useMapInstanceMock.mockReturnValue({ mapRef: { current: null }, mapInstance: null, setMapInstance: () => {} });
+      useVenueSearchMock.mockReturnValue({
+        data: makeVenueResponse([makeVenue({ id: 'venue-1', name: 'Bellora' })]),
+        isFetching: false,
+        isError: false,
+        dataUpdatedAt: 1,
+      });
+      render(<MapView />, { wrapper: Wrapper });
+      expect(screen.getByTestId('map-tile-paint-cover')).toBeInTheDocument();
+      act(() => rendererUnavailable?.());
+      expect(screen.queryByTestId('map-tile-paint-cover')).toBeNull();
+      expect(within(screen.getByTestId('desktop-venue-list-panel')).getByTestId('venue-card')).toHaveTextContent('Bellora');
+    });
+
     it('renders the loading-fallback cover until MapLibre paints its first non-metadata source', () => {
       render(<MapView />, { wrapper: Wrapper });
       expect(screen.getByTestId('map-tile-paint-cover')).toBeInTheDocument();
